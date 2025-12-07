@@ -1,0 +1,793 @@
+using System;
+using System.IO.Pipes;
+using System.Transactions;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Data.SqlClient;
+using System.IO;
+
+public class SpaceExplorationGame
+{
+    // =============================================================
+    //        DATABASE MANAGER
+    // =============================================================
+    public static class DatabaseManager
+    {
+        private const string ConnectionString = @"Data Source=(localdb)\MSSQLLocalDB;Initial Catalog=SpaceGameDB;Integrated Security=True;TrustServerCertificate=True;";
+
+        public static void InitializeDatabase()
+        {
+            Console.WriteLine("Connecting to Federation Archives...");
+            try
+            {
+                string masterConnection = @"Data Source=(localdb)\MSSQLLocalDB;Initial Catalog=master;Integrated Security=True;TrustServerCertificate=True;";
+                using (SqlConnection connection = new SqlConnection(masterConnection))
+                {
+                    connection.Open();
+                    string checkDb = "IF NOT EXISTS(SELECT * FROM sys.databases WHERE name = 'SpaceGameDB') CREATE DATABASE SpaceGameDB";
+                    using (SqlCommand command = new SqlCommand(checkDb, connection)) { command.ExecuteNonQuery(); }
+                }
+
+                using (SqlConnection connection = new SqlConnection(ConnectionString))
+                {
+                    connection.Open();
+                    string createTable = @"
+                        IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='Characters' AND xtype='U')
+                        CREATE TABLE Characters (
+                            Id INT IDENTITY(1,1) PRIMARY KEY,
+                            Username NVARCHAR(50), Gender NVARCHAR(20), Species NVARCHAR(20), Role NVARCHAR(20),
+                            Strength INT, Intelligence INT, Dexterity INT, Speed INT, Agility INT,
+                            PrimaryWeapon NVARCHAR(50), SecondaryWeapon NVARCHAR(50), MeleeWeapon NVARCHAR(50), Armor NVARCHAR(50),
+                            Height INT, Weight INT, HairColor NVARCHAR(20), SkinColor NVARCHAR(20), EyeColor NVARCHAR(20), SuitColor NVARCHAR(20),
+                            TrustAlien BIT, BetrayFederation BIT,
+                            CreationDate DATETIME NULL DEFAULT GETDATE()
+                        )";
+                    using (SqlCommand command = new SqlCommand(createTable, connection)) { command.ExecuteNonQuery(); }
+                }
+                Console.WriteLine("Archives Loaded Successfully.\n");
+            }
+            catch (Exception ex) { Console.WriteLine("\n[DB ERROR]: " + ex.Message); }
+        }
+
+        public static void SaveCharacter(PlayerCharacter player)
+        {
+            try
+            {
+                using (SqlConnection connection = new SqlConnection(ConnectionString))
+                {
+                    connection.Open();
+                    string insertQuery = @"INSERT INTO Characters 
+                        (Username, Gender, Species, Role, Strength, Intelligence, Dexterity, Speed, Agility, 
+                         PrimaryWeapon, SecondaryWeapon, MeleeWeapon, Armor, 
+                         Height, Weight, HairColor, SkinColor, EyeColor, SuitColor, TrustAlien, BetrayFederation, CreationDate) 
+                        VALUES 
+                        (@User, @Gen, @Spec, @Role, @Str, @Int, @Dex, @Spd, @Agi, 
+                         @PWeap, @SWeap, @MWeap, @Arm, 
+                         @Hgt, @Wgt, @Hair, @Skin, @Eye, @Suit, @Trust, @Betray, @Date)";
+
+                    using (SqlCommand command = new SqlCommand(insertQuery, connection))
+                    {
+                        command.Parameters.AddWithValue("@User", player.Username);
+                        command.Parameters.AddWithValue("@Gen", player.Gender);
+                        command.Parameters.AddWithValue("@Spec", player.Species);
+                        command.Parameters.AddWithValue("@Role", player.Role);
+                        command.Parameters.AddWithValue("@Str", player.Attributes.Strength);
+                        command.Parameters.AddWithValue("@Int", player.Attributes.Intelligence);
+                        command.Parameters.AddWithValue("@Dex", player.Attributes.Dexterity);
+                        command.Parameters.AddWithValue("@Spd", player.Attributes.Speed);
+                        command.Parameters.AddWithValue("@Agi", player.Attributes.Agility);
+                        command.Parameters.AddWithValue("@PWeap", player.PrimaryWeapon);
+                        command.Parameters.AddWithValue("@SWeap", player.SecondaryWeapon);
+                        command.Parameters.AddWithValue("@MWeap", player.MeleeWeapon);
+                        command.Parameters.AddWithValue("@Arm", player.Armor);
+                        command.Parameters.AddWithValue("@Hgt", player.Height);
+                        command.Parameters.AddWithValue("@Wgt", player.Weight);
+                        command.Parameters.AddWithValue("@Hair", player.HairColor);
+                        command.Parameters.AddWithValue("@Skin", player.SkinColor);
+                        command.Parameters.AddWithValue("@Eye", player.EyeColor);
+                        command.Parameters.AddWithValue("@Suit", player.SuitColor);
+                        command.Parameters.AddWithValue("@Trust", player.TrustAlien);
+                        command.Parameters.AddWithValue("@Betray", player.BetrayFederation);
+                        command.Parameters.AddWithValue("@Date", DateTime.Now);
+                        command.ExecuteNonQuery();
+                    }
+                }
+                Console.WriteLine("\n[DATABASE] Character saved to archives.");
+            }
+            catch (Exception ex) { Console.WriteLine("[DB ERROR]: " + ex.Message); }
+        }
+
+        public static void ViewAllCharacters()
+        {
+            try
+            {
+                using (SqlConnection connection = new SqlConnection(ConnectionString))
+                {
+                    connection.Open();
+                    string selectQuery = "SELECT * FROM Characters";
+                    using (SqlCommand command = new SqlCommand(selectQuery, connection))
+                    using (SqlDataReader reader = command.ExecuteReader())
+                    {
+                        if (!reader.HasRows) { Console.WriteLine("\nNo records found."); return; }
+                        Console.WriteLine("\n=== FEDERATION ARCHIVES ===");
+                        while (reader.Read())
+                        {
+                            Console.WriteLine("--------------------------------------------------");
+                            Console.WriteLine($"ID: {reader["Id"]}");
+                            try { Console.WriteLine($"Created At: {reader["CreationDate"]}"); } catch { }
+                            Console.WriteLine($"Commander: {reader["Username"]} ({reader["Species"]} {reader["Gender"]})");
+                            Console.WriteLine($"Physical: {reader["Height"]}cm | {reader["Weight"]}kg | Hair: {reader["HairColor"]}");
+                            Console.WriteLine($"Role: {reader["Role"]}");
+                            Console.WriteLine($"Choices: Trust Alien: {reader["TrustAlien"]} | Betray Fed: {reader["BetrayFederation"]}");
+                            Console.WriteLine($"Gear: {reader["PrimaryWeapon"]} | {reader["Armor"]}");
+                        }
+                        Console.WriteLine("--------------------------------------------------");
+                    }
+                }
+            }
+            catch (Exception ex) { Console.WriteLine("[DB ERROR]: " + ex.Message); }
+        }
+
+        public static void DeleteCharacter()
+        {
+            Console.Write("\nEnter the ID of the character to DELETE: ");
+            string input = Console.ReadLine();
+            if (!int.TryParse(input, out int id)) { Console.WriteLine("Invalid ID."); return; }
+            Console.Write($"Are you sure you want to delete ID {id}? (Y/N): ");
+            string confirm = Console.ReadLine()?.Trim().ToUpper();
+            if (confirm != "Y") { Console.WriteLine("Deletion cancelled."); return; }
+
+            try
+            {
+                using (SqlConnection connection = new SqlConnection(ConnectionString))
+                {
+                    connection.Open();
+                    string deleteQuery = "DELETE FROM Characters WHERE Id = @Id";
+                    using (SqlCommand command = new SqlCommand(deleteQuery, connection))
+                    {
+                        command.Parameters.AddWithValue("@Id", id);
+                        int rows = command.ExecuteNonQuery();
+                        if (rows > 0) Console.WriteLine($"Character {id} deleted.");
+                        else Console.WriteLine("ID not found.");
+                    }
+                }
+            }
+            catch (Exception ex) { Console.WriteLine("[DB ERROR]: " + ex.Message); }
+        }
+    }
+
+    // =============================================================
+    //        GAME CLASSES
+    // =============================================================
+    interface ISpecialAbility { void UseAbility(); }
+
+    public struct SpaceWeapon
+    {
+        public string Name { get; set; }
+        public SpaceWeapon(string name) { this.Name = name; }
+    }
+
+    public abstract class SpaceCharacter
+    {
+        public string Username { get; set; }
+        public string Gender { get; set; }
+        public string Species { get; set; }
+        public string Role { get; set; }
+        public SpaceAttributes Attributes { get; set; }
+        public SpaceCharacter(string u, string g, string s, string r, SpaceAttributes a) { Username = u; Gender = g; Species = s; Role = r; Attributes = a; }
+        public abstract void ProcessPostCreationStats();
+        public virtual void DisplayGreeting() { Console.WriteLine($"\n Welcome aboard {Username}!"); }
+    }
+
+    public class PlayerCharacter : SpaceCharacter, ISpecialAbility
+    {
+        public string PrimaryWeapon { get; set; }
+        public string SecondaryWeapon { get; set; }
+        public string MeleeWeapon { get; set; }
+        public string Armor { get; set; }
+        public int Height { get; set; }
+        public int Weight { get; set; }
+        public string HairColor { get; set; }
+        public string SkinColor { get; set; }
+        public string EyeColor { get; set; }
+        public string SuitColor { get; set; }
+        public bool TrustAlien { get; set; }
+        public bool BetrayFederation { get; set; }
+
+        public PlayerCharacter(string u, string g, string s, string r, SpaceAttributes a, string pw, string sw, string mw, string ar) : base(u, g, s, r, a)
+        {
+            PrimaryWeapon = pw; SecondaryWeapon = sw; MeleeWeapon = mw; Armor = ar;
+        }
+
+        public override void ProcessPostCreationStats()
+        {
+            if (Species == "Human") { Attributes.Strength++; Attributes.Intelligence++; Attributes.Dexterity++; Console.WriteLine("Species Bonus (Human): Balanced adaptability applied."); }
+            else if (Species == "Alien") { Attributes.Intelligence += 2; Attributes.Agility++; Console.WriteLine("Species Bonus (Alien): Advanced intellect and agility."); }
+            else if (Species == "Robot") { Attributes.Strength += 2; Attributes.Speed--; Console.WriteLine("Species Bonus (Robot): High strength but slower mobility."); }
+            else if (Species == "Humanoid") { Attributes.Agility += 2; Console.WriteLine("Species Bonus (Humanoid): Enhanced agility."); }
+        }
+        public void UseAbility() { Console.WriteLine("Special ability activated! (Demo of ISpecialAbility)"); }
+    }
+
+    public class SpaceAttributes
+    {
+        public int Strength { get; set; }
+        public int Intelligence { get; set; }
+        public int Dexterity { get; set; }
+        public int Speed { get; set; }
+        public int Agility { get; set; }
+        public SpaceAttributes(int s, int i, int a, int d, int sp) { Strength = s; Intelligence = i; Agility = a; Dexterity = d; Speed = sp; }
+        public string getSummary() { return $"STR: {Strength} \nINT: {Intelligence} \nAGI: {Agility} \nDEX: {Dexterity} \nSPD: {Speed}"; }
+        public void AddStats(int all) { Strength += all; Intelligence += all; Agility += all; Dexterity += all; Speed += all; }
+    }
+
+    void DisplayCampaignText(string[] lines)
+    {
+        Console.WriteLine("\n--- BEGIN TRANSMISSION ---\n");
+
+        for (int i = 0; i < lines.Length; i++)
+        {
+            Console.WriteLine(lines[i]);
+
+            if (i < lines.Length - 1)
+            {
+                Console.ForegroundColor = ConsoleColor.Gray;
+                Console.Write(" >> Press any key to continue... ");
+                Console.ResetColor();
+
+                Console.ReadKey(true);
+
+                Console.SetCursorPosition(0, Console.CursorTop);
+                Console.Write(new string(' ', Console.WindowWidth));
+                Console.SetCursorPosition(0, Console.CursorTop - 1); // Move cursor back up after clear
+            }
+        }
+    }
+
+    void gameIllustration()
+    {
+        Console.WriteLine(@"
+(¯`·.¸¸.·´¯`·.¸¸.·´¯)
+( \                 / )
+( \ )               ( / )
+( ) (    DOMINION     ) ( )
+( / )               ( \ )
+( /                 \ )
+(_.·´¯`·.¸¸.·´¯`·.¸_)
+");
+    }
+
+    void LoadingScreen()
+    {
+        Console.Write("Loading  ");
+        var loadingChar = new[] { '/', '-', '\\', '|' };
+        int currentPosition = 0;
+        for (int i = 0; i < 10; i++)
+        {
+            Console.SetCursorPosition(Console.CursorLeft - 1, Console.CursorTop);
+            Console.Write(loadingChar[currentPosition++]);
+            if (currentPosition == loadingChar.Length) currentPosition = 0;
+            Thread.Sleep(100);
+        }
+        Console.SetCursorPosition(Console.CursorLeft - 1, Console.CursorTop);
+        Console.WriteLine("Finished!");
+    }
+
+    public static void Main(string[] args)
+    {
+        DatabaseManager.InitializeDatabase();
+        SpaceExplorationGame spaceGame = new SpaceExplorationGame();
+        Random random = new Random();
+        bool game = true;
+        byte menuChoice;
+
+        while (game)
+        {
+            spaceGame.gameIllustration();
+            Console.WriteLine();
+            Console.WriteLine("[1] NEW GAME");
+            Console.WriteLine("[2] DATABASE (LOAD / DELETE)");
+            Console.WriteLine("[3] CAMPAIGN MODE");
+            Console.WriteLine("[4] CREDITS");
+            Console.WriteLine("[5] EXIT");
+            Console.Write("Enter choice: ");
+            string input = Console.ReadLine()!;
+            if (!byte.TryParse(input, out menuChoice) || menuChoice < 1 || menuChoice > 5)
+            {
+                Console.Clear();
+                Console.WriteLine("Invalid input! Please enter a number 1-5.\n");
+                continue;
+            }
+            Console.Clear();
+            spaceGame.LoadingScreen();
+
+            switch (menuChoice)
+            {
+                case 1:
+                    Console.WriteLine();
+                    Console.ForegroundColor = ConsoleColor.Green;
+                    Console.WriteLine("=== NEW GAME ===");
+                    Console.ResetColor();
+                    Console.WriteLine("You have chosen to make a new save file!");
+                    Console.WriteLine("Make your own character!.");
+                    Console.WriteLine();
+                    goto Newgame;
+                case 2:
+                    while (true)
+                    {
+                        Console.Clear();
+                        Console.WriteLine("=== FEDERATION DATABASE SYSTEM ===");
+                        Console.WriteLine("[1] View All Characters (SELECT)");
+                        Console.WriteLine("[2] Delete a Character (DELETE)");
+                        Console.WriteLine("[3] Back to Main Menu");
+                        Console.Write("Choice: ");
+                        string dbInput = Console.ReadLine();
+
+                        if (dbInput == "1") { DatabaseManager.ViewAllCharacters(); Console.WriteLine("\nPress Enter to continue..."); Console.ReadLine(); }
+                        else if (dbInput == "2") { DatabaseManager.ViewAllCharacters(); DatabaseManager.DeleteCharacter(); Console.WriteLine("\nPress Enter to continue..."); Console.ReadLine(); }
+                        else if (dbInput == "3") { break; }
+                    }
+                    Console.Clear();
+                    continue;
+                case 3:
+                    Console.WriteLine("\nYou have chosen campaign mode!");
+                    goto Campaign;
+                case 4:
+                    Console.WriteLine("\nYou have chosen credits!");
+                    goto Credits;
+                case 5:
+                    Console.WriteLine("\nThank you for playing the game!");
+                    game = false;
+                    goto End;
+            }
+
+        Credits:
+            Console.WriteLine("\n ===  GAME CREDITS ===");
+            Console.WriteLine("\n=== DEVELOPMENT TEAM ===");
+            Console.WriteLine();
+            Console.WriteLine(@"Cruz, Rhian Dustin N. - Lead Programmer and System Architect");
+            Console.WriteLine(@"Cunanan, Ezekiel C. - Documentation, Code Flow Reviewer, Tester");
+            Console.WriteLine(@"Aquino, Lance - Data Structuring");
+            Console.WriteLine("\nThank you to all players who tried the game.");
+            Console.WriteLine("Your feedback, support, and time helped us improve this project.");
+            Console.WriteLine();
+            Console.WriteLine("=== SPECIAL THANKS ===");
+            Console.WriteLine(@"Professor Afan Lorenz Christopher for Guidance and Mentorship ");
+            Console.WriteLine();
+            Console.WriteLine("" +
+                ".:::.   .:::.\r\n::::::.:::::::\r\n:::::::::::::: \r\n '::::::::::::' \r\n   '::::::::'   \r\n     '::::'     \r\n       '..'     ");
+            while (true)
+            {
+                Console.Write("\nDo you want to go back to main menu? (Enter/Y/N): ");
+                string backChoice = Console.ReadLine()!;
+                Console.Clear(); spaceGame.LoadingScreen();
+                if (backChoice == null) continue;
+                string choice = backChoice.Trim().ToUpper();
+                if (choice == "Y") { Console.Clear(); spaceGame.LoadingScreen(); goto End; }
+                else if (choice == "N") { game = false; goto End; }
+                else { Console.WriteLine("Invalid input! Please Enter Y or N only.\n"); }
+            }
+
+        Campaign:
+
+            string[] campaignlines = new string[]
+            {
+                "\n=== FRACTURED FEDERATION: CAMPAIGN MODE ===",
+                "Pagkatapos gumawa ng character na may species, traits, at role, papasok sila sa mundo ng [Dominion].",
+                "For 300 years, ang Galactic Faction ang nagpanatili ng kapayapaan sa libu-libong planeta sa buong galaxy, ngunit isang araw biglang sumabog ang tinatawag nilang Solara, ang capital world ng buong Federation.",
+                "Sa pagkawala ng gobyerno, nagkawatak-watak ang buong galaxy at nagsimulang magtatag ng kani-kanilang sariling imperyo ang iba't ibang grupo tulad ng mga galactic warlords, mega-corporations, planetary militias, at rogue AI units.",
+                "Sa gitna ng kaguluhan, ang crew mo, na kilala bilang Concord Faction, ang nagsisilbing huling pag-asa upang pigilan ang lumalalang chaos bago tuluyang mag-collapse ang buong galaxy.",
+                "\n",
+                "Sa bawat campaign o mission, maaaring maglaro mula isa hanggang anim na miyembro ng crew, ngunit hindi maaaring magkaroon ng duplicate na role dahil bawat role ay may mahalagang bahagi sa tagumpay ng mission.",
+                "Ang Pilot ang nagko-control ng barko, nagna-navigate sa mga dangerous sector, at pumipili kung aling mission ang tatahakin ng crew. Ang Mechanic naman ang nag-aayos at nagre-repair ng ship, pati na ang pag-upgrade ng armor at mga system nito.",
+                "Ang Fighter ang nagsisilbing frontline o tank sa mga close-combat encounters, habang ang Marksman ay nakatuon sa long-range engagements at pagtanggal ng mga critical targets mula sa malayo. ",
+                "Ang Hacker ang nagbibigay ng intel sa buong crew, nagdi-disable ng turrets at security systems, at nag-i-infiltrate ng networks para mabuksan ang mga strategic advantages. Sa huli, ang Medic ang nag-aalaga, nagre-restore ng health, at pumoprotekta sa team upang manatili silang buhay sa mga mabibigat na laban.",
+                "\n",
+                "Ang pangunahing plot ng laro ay umiikot sa pagharap at pagpigil sa iba't ibang banta na lumalaganap sa galaxy: ang mga warlords na umaatake sa mga planeta, ang mga pirates na sumisira sa trading routes, ang mga corporations na gumagamit ng puwersa upang maagaw ang ibang mundo, at ang mga rogue AI na kumokontrol at nagko-corrupt ng mga system. Sa kanilang paglalakbay, matutuklasan din ng Concord Faction ang sikreto sa likod ng pagkawasak ng Solara at haharapin kung sino man ang may kagagawan nito.",
+                "Mayroon ding mga side mission tulad ng pagtigil sa alien uprising, pag-ayos ng colony rebellion, at pagsagip sa mga refugees na nagbibigay ng oportunidad upang lumakas ang crew at makakuha ng mas magandang kagamitan o kakayahan. Sa bawat pagkatalo, tumataas ang difficulty at lumalala ang estado ng mga kalapit na sistema,",
+                "habang ang bawat matagumpay na mission ay nagbubukas ng mas maraming progress at mas malalim na bahagi ng kwento. Sa kabuuan, ang campaign mode ay parang dungeon-dive style na gameplay, ngunit naka-disguise bilang serye ng narrative-driven missions na may malinaw na plot, progression, at end goal upang mailigtas ang galaxy mula sa tuluyang pagkawasak.",
+                "\n"
+            };
+
+            spaceGame.DisplayCampaignText(campaignlines);
+
+            Console.WriteLine("=== END OF CAMPAIGN MODE ===");
+            Console.WriteLine();
+
+            while (true)
+            {
+                Console.Write("Do you want to go back to main menu? (Y/N): ");
+                string backChoice = Console.ReadLine()!;
+                Console.Clear(); spaceGame.LoadingScreen();
+                if (backChoice == null) continue;
+                string choice = backChoice.Trim().ToUpper();
+                if (choice == "Y") { Console.Clear(); spaceGame.LoadingScreen(); goto End; }
+                else if (choice == "N") { game = false; goto End; }
+                else { Console.WriteLine("Invalid input! Please enter Y or N only.\n"); }
+            }
+
+        Newgame:
+            Console.WriteLine();
+            string username;
+            do
+            {
+                Console.Write("Character Username (3-12 chars, letters/numbers/_/- only): ");
+                username = Console.ReadLine()!.Trim();
+                if (string.IsNullOrEmpty(username) || username.Length < 3 || username.Length > 12 || !Regex.IsMatch(username, @"^[a-zA-Z0-9_-]+$"))
+                {
+                    Console.Clear();
+                    Console.WriteLine("Please insert 3-12 char and letters/numbers/_/- only!");
+                }
+            } while (string.IsNullOrEmpty(username) || username.Length < 3 || username.Length > 12 || !Regex.IsMatch(username, @"^[a-zA-Z0-9_-]+$"));
+
+            Console.Clear(); spaceGame.LoadingScreen();
+
+            string gender = "";
+            while (true)
+            {
+                Console.WriteLine("Character Gender:");
+                Console.WriteLine("[1] Male");
+                Console.WriteLine("[2] Female");
+                string gInput = Console.ReadLine();
+                if (gInput == "1") { gender = "Male"; break; }
+                else if (gInput == "2") { gender = "Female"; break; }
+                Console.Clear(); Console.WriteLine("Invalid input! Please select 1 or 2.\n");
+            }
+            Console.Clear(); spaceGame.LoadingScreen();
+
+            string species = "";
+            while (true)
+            {
+                Console.WriteLine("Choose your species:");
+                Console.WriteLine("[1] Humanoid");
+                Console.WriteLine("[2] Alien");
+                Console.WriteLine("[3] Robot");
+                Console.WriteLine("[4] Human");
+                string sInput = Console.ReadLine();
+                if (sInput == "1") { species = "Humanoid"; break; }
+                else if (sInput == "2") { species = "Alien"; break; }
+                else if (sInput == "3") { species = "Robot"; break; }
+                else if (sInput == "4") { species = "Human"; break; }
+                Console.Clear(); Console.WriteLine("Invalid input! Please select 1-4.\n");
+            }
+            Console.Clear(); spaceGame.LoadingScreen();
+
+            string role = "";
+            while (true)
+            {
+                Console.WriteLine("Choose your character role/class:");
+                Console.WriteLine("[1] Spaceship Pilot - controls ship and navigates missions.");
+                Console.WriteLine("[2] Mechanic - repairs ship and upgrades systems.");
+                Console.WriteLine("[3] Fighter - frontline combat specialist.");
+                Console.WriteLine("[4] Hacker - disables security and gathers intel.");
+                Console.WriteLine("[5] Marksman - long-range attacks and critical targets.");
+                Console.WriteLine("[6] Medic - heals and protects the team.");
+                string rInput = Console.ReadLine();
+                if (rInput == "1") { role = "Spaceship Pilot"; break; }
+                else if (rInput == "2") { role = "Mechanic"; break; }
+                else if (rInput == "3") { role = "Fighter"; break; }
+                else if (rInput == "4") { role = "Hacker"; break; }
+                else if (rInput == "5") { role = "Marksman"; break; }
+                else if (rInput == "6") { role = "Medic"; break; }
+                Console.Clear(); Console.WriteLine("Invalid input! Please select 1-6.\n");
+            }
+            Console.Clear(); spaceGame.LoadingScreen();
+
+            int skillpoints = 10;
+            int strength = 2, intelligence = 2, agility = 2, dexterity = 2, speed = 2;
+            Console.WriteLine("Do you want to customize attributes (You start with 10 sp)? [0] No [1] Yes");
+
+            byte attributeschoice = 0;
+            try { attributeschoice = Convert.ToByte(Console.ReadLine()); } catch { attributeschoice = 0; }
+
+            if (attributeschoice == 1)
+            {
+                while (skillpoints > 0)
+                {
+                    Console.WriteLine("Choose a stat to upgrade: \n[1] Strength \n[2] Intelligence \n[3] Dexterity \n[4] Speed \n[5] Agility");
+                    Console.WriteLine($"Points remaining: {skillpoints}");
+                    Console.Write("Enter choice [1-5]: ");
+                    string input1 = Console.ReadLine()!;
+                    if (int.TryParse(input1, out int choice1) && choice1 >= 1 && choice1 <= 5)
+                    {
+                        Console.Write("Enter number of stat points to add: ");
+                        string pointsInput = Console.ReadLine()!;
+                        if (int.TryParse(pointsInput, out int pointstoAdd) && pointstoAdd > 0 && pointstoAdd <= skillpoints)
+                        {
+                            switch (choice1) { case 1: strength += pointstoAdd; break; case 2: intelligence += pointstoAdd; break; case 3: dexterity += pointstoAdd; break; case 4: speed += pointstoAdd; break; case 5: agility += pointstoAdd; break; }
+                            skillpoints -= pointstoAdd;
+                            Console.WriteLine($"\nAdded {pointstoAdd} points.");
+                        }
+                        else { Console.WriteLine($"Invalid points."); }
+                    }
+                    else { Console.WriteLine("Invalid choice."); }
+                }
+            }
+            else {
+                Console.Clear(); Console.WriteLine("Wrong input!. Default Set to Random");
+            }
+
+
+            Console.WriteLine("Do you wish to randomize appearance? [0] No [1] Yes (Any input other than choice will result in character customization)");
+            byte appearancechoice = 0;
+            try { appearancechoice = Convert.ToByte(Console.ReadLine()); } catch { appearancechoice = 0; }
+            Console.Clear(); spaceGame.LoadingScreen();
+
+            int height = 0, weight = 0;
+            int hairColor1 = 0, skinColor1 = 0, eyeColor1 = 0, suitColor1 = 0;
+            string hairColor = "Unknown";
+            string skinColor = "Unknown";
+            string eyeColor = "Unknown";
+            string suitColor = "Unknown";
+
+            if (appearancechoice == 1)
+            {
+                height = random.Next(120, 220);
+                weight = random.Next(40, 160);
+                hairColor1 = random.Next(1, 17);
+                skinColor1 = random.Next(1, 17);
+                eyeColor1 = random.Next(1, 17);
+                suitColor1 = random.Next(1, 17);
+                Console.Clear(); spaceGame.LoadingScreen();
+                switch (hairColor1) { case 1: hairColor = "Black"; break; case 2: hairColor = "White"; break; case 3: hairColor = "Red"; break; case 4: hairColor = "Lime"; break; case 5: hairColor = "Blue"; break; case 6: hairColor = "Yellow"; break; case 7: hairColor = "Cyan"; break; case 8: hairColor = "Magenta"; break; case 9: hairColor = "Silver"; break; case 10: hairColor = "Gray"; break; case 11: hairColor = "Maroon"; break; case 12: hairColor = "Olive"; break; case 13: hairColor = "Green"; break; case 14: hairColor = "Purple"; break; case 15: hairColor = "Teal"; break; case 16: hairColor = "Navy"; break; }
+                switch (skinColor1) { case 1: skinColor = "Black"; break; case 2: skinColor = "White"; break; case 3: skinColor = "Red"; break; case 4: skinColor = "Lime"; break; case 5: skinColor = "Blue"; break; case 6: skinColor = "Yellow"; break; case 7: skinColor = "Cyan"; break; case 8: skinColor = "Magenta"; break; case 9: skinColor = "Silver"; break; case 10: skinColor = "Gray"; break; case 11: skinColor = "Maroon"; break; case 12: skinColor = "Olive"; break; case 13: skinColor = "Green"; break; case 14: skinColor = "Purple"; break; case 15: skinColor = "Teal"; break; case 16: skinColor = "Navy"; break; }
+                switch (eyeColor1) { case 1: eyeColor = "Black"; break; case 2: eyeColor = "White"; break; case 3: eyeColor = "Red"; break; case 4: eyeColor = "Lime"; break; case 5: eyeColor = "Blue"; break; case 6: eyeColor = "Yellow"; break; case 7: eyeColor = "Cyan"; break; case 8: eyeColor = "Magenta"; break; case 9: eyeColor = "Silver"; break; case 10: eyeColor = "Gray"; break; case 11: eyeColor = "Maroon"; break; case 12: eyeColor = "Olive"; break; case 13: eyeColor = "Green"; break; case 14: eyeColor = "Purple"; break; case 15: eyeColor = "Teal"; break; case 16: eyeColor = "Navy"; break; }
+                switch (suitColor1) { case 1: suitColor = "Black"; break; case 2: suitColor = "White"; break; case 3: suitColor = "Red"; break; case 4: suitColor = "Lime"; break; case 5: suitColor = "Blue"; break; case 6: suitColor = "Yellow"; break; case 7: suitColor = "Cyan"; break; case 8: suitColor = "Magenta"; break; case 9: suitColor = "Silver"; break; case 10: suitColor = "Gray"; break; case 11: suitColor = "Maroon"; break; case 12: suitColor = "Olive"; break; case 13: suitColor = "Green"; break; case 14: suitColor = "Purple"; break; case 15: suitColor = "Teal"; break; case 16: suitColor = "Navy"; break; }
+            }
+            else
+            {
+                do
+                {
+                    Console.Write("Enter Height (cm 120-220): ");
+                    try { height = Convert.ToInt32(Console.ReadLine()); } catch { height = 0; }
+                    if (height < 120 || height > 220) { Console.Clear(); Console.WriteLine("Invalid Input! Height must be between 120cm and 220cm."); }
+                } while (height < 120 || height > 220);
+                Console.Clear();
+
+                do
+                {
+                    Console.Write("Enter Weight (kg 40-160): ");
+                    try { weight = Convert.ToInt32(Console.ReadLine()); } catch { weight = 0; }
+                    if (weight < 40 || weight > 160) { Console.Clear(); Console.WriteLine("Invalid Input! Weight must be between 40kg and 160kg."); }
+                } while (weight < 40 || weight > 160);
+                Console.Clear();
+
+                while (true)
+                {
+                    Console.WriteLine("Choose a Hair Color:");
+                    Console.WriteLine("[1] Black\n[2] White\n[3] Red\n[4] Lime\n[5] Blue\n[6] Yellow\n[7] Cyan\n[8] Magenta\n[9] Silver\n[10] Gray\n[11] Maroon\n[12] Olive\n[13] Green\n[14] Purple\n[15] Teal\n[16] Navy");
+                    string cInput = Console.ReadLine();
+                    if (int.TryParse(cInput, out hairColor1) && hairColor1 >= 1 && hairColor1 <= 16)
+                    {
+                        switch (hairColor1) { case 1: hairColor = "Black"; break; case 2: hairColor = "White"; break; case 3: hairColor = "Red"; break; case 4: hairColor = "Lime"; break; case 5: hairColor = "Blue"; break; case 6: hairColor = "Yellow"; break; case 7: hairColor = "Cyan"; break; case 8: hairColor = "Magenta"; break; case 9: hairColor = "Silver"; break; case 10: hairColor = "Gray"; break; case 11: hairColor = "Maroon"; break; case 12: hairColor = "Olive"; break; case 13: hairColor = "Green"; break; case 14: hairColor = "Purple"; break; case 15: hairColor = "Teal"; break; case 16: hairColor = "Navy"; break; }
+                        break;
+                    }
+                    Console.Clear(); Console.WriteLine("Invalid input! Please select 1-16.\n");
+                }
+
+                Console.Clear();
+                while (true)
+                {
+                    Console.WriteLine("Choose a Skin Color:");
+                    Console.WriteLine("[1] Black\n[2] White\n[3] Red\n[4] Lime\n[5] Blue\n[6] Yellow\n[7] Cyan\n[8] Magenta\n[9] Silver\n[10] Gray\n[11] Maroon\n[12] Olive\n[13] Green\n[14] Purple\n[15] Teal\n[16] Navy");
+                    string cInput = Console.ReadLine();
+                    if (int.TryParse(cInput, out skinColor1) && skinColor1 >= 1 && skinColor1 <= 16)
+                    {
+                        switch (skinColor1) { case 1: skinColor = "Black"; break; case 2: skinColor = "White"; break; case 3: skinColor = "Red"; break; case 4: skinColor = "Lime"; break; case 5: skinColor = "Blue"; break; case 6: skinColor = "Yellow"; break; case 7: skinColor = "Cyan"; break; case 8: skinColor = "Magenta"; break; case 9: skinColor = "Silver"; break; case 10: skinColor = "Gray"; break; case 11: skinColor = "Maroon"; break; case 12: skinColor = "Olive"; break; case 13: skinColor = "Green"; break; case 14: skinColor = "Purple"; break; case 15: skinColor = "Teal"; break; case 16: skinColor = "Navy"; break; }
+                        break;
+                    }
+                    Console.Clear(); Console.WriteLine("Invalid input! Please select 1-16.\n");
+                }
+
+                Console.Clear();
+                while (true)
+                {
+                    Console.WriteLine("Choose a Eye Color:");
+                    Console.WriteLine("[1] Black\n[2] White\n[3] Red\n[4] Lime\n[5] Blue\n[6] Yellow\n[7] Cyan\n[8] Magenta\n[9] Silver\n[10] Gray\n[11] Maroon\n[12] Olive\n[13] Green\n[14] Purple\n[15] Teal\n[16] Navy");
+                    string cInput = Console.ReadLine();
+                    if (int.TryParse(cInput, out eyeColor1) && eyeColor1 >= 1 && eyeColor1 <= 16)
+                    {
+                        switch (eyeColor1) { case 1: eyeColor = "Black"; break; case 2: eyeColor = "White"; break; case 3: eyeColor = "Red"; break; case 4: eyeColor = "Lime"; break; case 5: eyeColor = "Blue"; break; case 6: eyeColor = "Yellow"; break; case 7: eyeColor = "Cyan"; break; case 8: eyeColor = "Magenta"; break; case 9: eyeColor = "Silver"; break; case 10: eyeColor = "Gray"; break; case 11: eyeColor = "Maroon"; break; case 12: eyeColor = "Olive"; break; case 13: eyeColor = "Green"; break; case 14: eyeColor = "Purple"; break; case 15: eyeColor = "Teal"; break; case 16: eyeColor = "Navy"; break; }
+                        break;
+                    }
+                    Console.Clear(); Console.WriteLine("Invalid input! Please select 1-16.\n");
+                }
+
+                Console.Clear();
+                while (true)
+                {
+                    Console.WriteLine("Choose a Suit Color:");
+                    Console.WriteLine("[1] Black\n[2] White\n[3] Red\n[4] Lime\n[5] Blue\n[6] Yellow\n[7] Cyan\n[8] Magenta\n[9] Silver\n[10] Gray\n[11] Maroon\n[12] Olive\n[13] Green\n[14] Purple\n[15] Teal\n[16] Navy");
+                    string cInput = Console.ReadLine();
+                    if (int.TryParse(cInput, out suitColor1) && suitColor1 >= 1 && suitColor1 <= 16)
+                    {
+                        switch (suitColor1) { case 1: suitColor = "Black"; break; case 2: suitColor = "White"; break; case 3: suitColor = "Red"; break; case 4: suitColor = "Lime"; break; case 5: suitColor = "Blue"; break; case 6: suitColor = "Yellow"; break; case 7: suitColor = "Cyan"; break; case 8: suitColor = "Magenta"; break; case 9: suitColor = "Silver"; break; case 10: suitColor = "Gray"; break; case 11: suitColor = "Maroon"; break; case 12: suitColor = "Olive"; break; case 13: suitColor = "Green"; break; case 14: suitColor = "Purple"; break; case 15: suitColor = "Teal"; break; case 16: suitColor = "Navy"; break; }
+                        break;
+                    }
+                    Console.Clear(); Console.WriteLine("Invalid input! Please select 1-16.\n");
+                }
+            }
+            Console.Clear(); spaceGame.LoadingScreen();
+
+            SpaceWeapon primaryWeapon = new SpaceWeapon("");
+            while (true)
+            {
+                Console.WriteLine("Choose Primary Weapon:\n[1] Laser Rifle \n[2] Plasma Carbine \n[3] Photon Sniper \n[4] Railgun Blaster \n[5] Ion Cannon");
+                string pInput = Console.ReadLine();
+                bool valid = true;
+                switch (pInput)
+                {
+                    case "1": primaryWeapon = new SpaceWeapon("Laser Rifle"); break;
+                    case "2": primaryWeapon = new SpaceWeapon("Plasma Carbine"); break;
+                    case "3": primaryWeapon = new SpaceWeapon("Photon Sniper"); break;
+                    case "4": primaryWeapon = new SpaceWeapon("Railgun Blaster"); break;
+                    case "5": primaryWeapon = new SpaceWeapon("Ion Cannon"); break;
+                    default: valid = false; break;
+                }
+                if (valid) break;
+                Console.Clear(); Console.WriteLine("Invalid input! Please select 1-5.\n");
+            }
+            Console.Clear(); spaceGame.LoadingScreen();
+
+            SpaceWeapon secondaryWeapon = new SpaceWeapon("");
+            while (true)
+            {
+                Console.WriteLine("Choose Secondary Weapon:\n[1] Energy Pistol \n[2] Shock Revolver \n[3] Mini Plasma SMG \n[4] Burst Laser Handgun \n[5] Cryo Sidearm");
+                string sInput = Console.ReadLine();
+                bool valid = true;
+                switch (sInput)
+                {
+                    case "1": secondaryWeapon = new SpaceWeapon("Energy Pistol"); break;
+                    case "2": secondaryWeapon = new SpaceWeapon("Shock Revolver"); break;
+                    case "3": secondaryWeapon = new SpaceWeapon("Mini Plasma SMG"); break;
+                    case "4": secondaryWeapon = new SpaceWeapon("Burst Laser Handgun"); break;
+                    case "5": secondaryWeapon = new SpaceWeapon("Cryo Sidearm"); break;
+                    default: valid = false; break;
+                }
+                if (valid) break;
+                Console.Clear(); Console.WriteLine("Invalid input! Please select 1-5.\n");
+            }
+            Console.Clear(); spaceGame.LoadingScreen();
+
+            SpaceWeapon meleeWeapon = new SpaceWeapon("");
+            while (true)
+            {
+                Console.WriteLine("Choose Melee Weapon:\n[1] Vibroblade \n[2] Energy Sword \n[3] Electro Baton \n[4] Plasma Knife \n[5] Retractable Carbon Staff");
+                string mInput = Console.ReadLine();
+                bool valid = true;
+                switch (mInput)
+                {
+                    case "1": meleeWeapon = new SpaceWeapon("Vibroblade"); break;
+                    case "2": meleeWeapon = new SpaceWeapon("Energy Sword"); break;
+                    case "3": meleeWeapon = new SpaceWeapon("Electro Baton"); break;
+                    case "4": meleeWeapon = new SpaceWeapon("Plasma Knife"); break;
+                    case "5": meleeWeapon = new SpaceWeapon("Retractable Carbon Staff"); break;
+                    default: valid = false; break;
+                }
+                if (valid) break;
+                Console.Clear(); Console.WriteLine("Invalid input! Please select 1-5.\n");
+            }
+            Console.Clear(); spaceGame.LoadingScreen();
+
+            string armor = "";
+            while (true)
+            {
+                Console.WriteLine("Choose Armor:\n[1] Light \n[2] Medium \n[3] Heavy \n[4] Power \n[5] Ballistic");
+                string aInput = Console.ReadLine();
+                bool valid = true;
+                switch (aInput)
+                {
+                    case "1": armor = "Light Armor"; break;
+                    case "2": armor = "Medium Armor"; break;
+                    case "3": armor = "Heavy Armor"; break;
+                    case "4": armor = "Power Armor"; break;
+                    case "5": armor = "Ballistic Armor"; break;
+                    default: valid = false; break;
+                }
+                if (valid) break;
+                Console.Clear(); Console.WriteLine("Invalid input! Please select 1-5.\n");
+            }
+            Console.Clear(); spaceGame.LoadingScreen();
+
+            Console.WriteLine("Do you trust the alien survivor? (True/False)");
+            Console.WriteLine("[True] +2 Intelligence | [False] +2 Strength");
+            bool trustAlien = false;
+            while (true)
+            {
+                string tInput = Console.ReadLine().ToLower();
+                if (tInput == "true") { trustAlien = true; break; }
+                if (tInput == "false") { trustAlien = false; break; }
+                Console.Clear();
+                Console.WriteLine("Invalid input! Type 'true' or 'false'.\n");
+                Console.WriteLine("Do you trust the alien survivor? (True/False)");
+                Console.WriteLine("[True] +2 Intelligence | [False] +2 Strength");
+            }
+            if (trustAlien) intelligence += 2; else strength += 2;
+
+            Console.WriteLine("\nWill you betray the Federation? (True/False)");
+            Console.WriteLine("[True] +2 Speed | [False] +2 Dexterity");            
+            bool betray = false;
+            while (true)
+            {
+                string bInput = Console.ReadLine().ToLower();
+                if (bInput == "true") { betray = true; break; }
+                if (bInput == "false") { betray = false; break; }
+                Console.Clear();
+                Console.WriteLine("Invalid input! Type 'true' or 'false'.\n");
+                Console.WriteLine("Will you betray the Federation? (True/False)");
+                Console.WriteLine("[True] +2 Speed | [False] +2 Dexterity");
+            }
+            if (betray) speed += 2; else dexterity += 2;
+
+            SpaceAttributes CharacterStats = new SpaceAttributes(strength, intelligence, agility, dexterity, speed);
+            PlayerCharacter player = new PlayerCharacter(username, gender, species, role, CharacterStats, primaryWeapon.Name, secondaryWeapon.Name, meleeWeapon.Name, armor);
+
+            player.Height = height; player.Weight = weight; player.HairColor = hairColor; player.SkinColor = skinColor; player.EyeColor = eyeColor; player.SuitColor = suitColor;
+            player.TrustAlien = trustAlien; player.BetrayFederation = betray;
+
+            player.ProcessPostCreationStats();
+            Console.WriteLine("\nCharacter created successfully!");
+            SpaceCharacter poly = player;
+            poly.DisplayGreeting();
+            ISpecialAbility ability = player;
+            ability.UseAbility();
+            Console.WriteLine("Username: " + username);
+            Console.WriteLine("Gender: " + gender);
+            Console.WriteLine("Species: " + species);
+            Console.WriteLine("Role/Class: " + role);
+            Console.WriteLine("Armor: " + armor);
+            Console.WriteLine("         === Character Attributes ===");
+            Console.WriteLine(CharacterStats.getSummary());
+            Console.WriteLine("         === Character Appearance ===");
+            Console.WriteLine("Height: " + height + "cm");
+            Console.WriteLine("Weight: " + weight + "kg");
+            Console.WriteLine("Hair Color: " + hairColor);
+            Console.WriteLine("Skin Color: " + skinColor);
+            Console.WriteLine("Eye Color: " + eyeColor);
+            Console.WriteLine("Suit Color: " + suitColor);
+            Console.WriteLine("         === Story Choices ===");
+            Console.WriteLine("Trust Alien: " + trustAlien);
+            Console.WriteLine("Betray Federation: " + betray);
+            Console.WriteLine("         === Character Loadout ===");
+            Console.WriteLine("Primary Weapon: " + primaryWeapon.Name);
+            Console.WriteLine("Secondary Weapon: " + secondaryWeapon.Name);
+            Console.WriteLine("Melee Weapon: " + meleeWeapon.Name);
+            Console.WriteLine();
+
+            // --- SAVE TO DATABASE (INSERT QUERY) ---
+            Console.WriteLine("Saving to Federation Archives...");
+            DatabaseManager.SaveCharacter(player);
+            // ---------------------------------------
+
+            while (true)
+            {
+                Console.Write("Do you want to go back to main menu? (/Y/N): ");
+                string backChoice = Console.ReadLine()!;
+                Console.Clear(); spaceGame.LoadingScreen();
+                if (backChoice == null)
+                {
+                    Console.WriteLine("Invalid input! Please press enter Y or N only.\n");
+                    continue;
+                }
+                backChoice = backChoice.Trim().ToUpper();
+                if (backChoice == "Y")
+                {
+                    Console.Clear();
+                    spaceGame.LoadingScreen();
+                    goto End;
+                }
+                else if (backChoice == "N")
+                {
+                    Console.WriteLine("\nThank you for playing the game!");
+                    game = false;
+                    goto End;
+                }
+                else
+                {
+                    Console.WriteLine("Invalid input! Please enter Y or N only.\n");
+                }
+            }
+        End:;
+        }
+    }
+}
